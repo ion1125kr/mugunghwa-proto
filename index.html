@@ -2,7 +2,10 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<title>무궁화 반전 · STAGE 2 도형 프로토타입</title>
+<title>동네생활: 무궁화 · 도형 프로토타입</title>
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<meta http-equiv="Pragma" content="no-cache">
+<meta http-equiv="Expires" content="0">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#05060A">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -21,19 +24,39 @@
   #statsBtn{right:54px;top:10px}
   #panel{position:fixed;z-index:22;left:50%;top:50%;transform:translate(-50%,-50%);
     width:min(350px,88vw);max-height:82vh;overflow:auto;display:none;
-    background:rgba(8,10,14,.95);border:1px solid rgba(232,228,218,.14);border-radius:14px;
+    background:rgba(8,10,14,.975);border:1px solid rgba(232,228,218,.14);border-radius:14px;
     color:#E8E4DA;padding:15px 14px 13px;font-size:12px;line-height:1.5;
-    box-shadow:0 18px 60px rgba(0,0,0,.75);touch-action:auto;-webkit-user-select:text;user-select:text}
+    box-shadow:0 18px 60px rgba(0,0,0,.75);touch-action:auto;-webkit-user-select:text;user-select:text;
+    -webkit-backdrop-filter:blur(7px);backdrop-filter:blur(7px)}
   #panel h3{margin:0 0 9px;font-size:11.5px;letter-spacing:.12em;color:#9d968a;font-weight:700}
   #panel h4{margin:13px 0 6px;font-size:11px;letter-spacing:.1em;color:#9d968a;font-weight:700}
   #panel .kv{display:flex;justify-content:space-between;gap:10px;border-bottom:1px dashed rgba(232,228,218,.11);padding:3px 0}
   #panel .kv b{font-weight:600;color:#F3EFE4;text-align:right}
   #panel .muted{color:#6d6a63}
   #panel .act{display:flex;gap:8px;margin-top:13px;position:sticky;bottom:-13px;
-    background:rgba(8,10,14,.95);padding:9px 0 3px}
+    background:rgba(8,10,14,.97);padding:9px 0 3px}
   #panel button{flex:1;padding:9px 6px;border-radius:9px;border:1px solid rgba(232,228,218,.2);
     background:rgba(232,228,218,.06);color:#E8E4DA;font-size:12px;cursor:pointer;touch-action:manipulation}
   #panel button:active{background:rgba(232,228,218,.16)}
+  #panelBody{padding-bottom:2px}
+  /* 가로 모바일(높이 390~430) — 패널이 화면 밖으로 나가지 않게 조밀하게 */
+  @media (max-height:520px){
+    #panel{width:min(520px,94vw);max-height:94vh;font-size:11px;line-height:1.42;padding:11px 13px 9px;border-radius:12px}
+    #panel h3{margin:0 0 6px;font-size:10.5px;letter-spacing:.1em}
+    #panel h4{margin:8px 0 4px;font-size:10px}
+    #panel .kv{padding:2px 0}
+    #panel .act{margin-top:9px;bottom:-9px;padding:7px 0 2px}
+    #panel button{padding:7px 5px;font-size:11px}
+  }
+  /* 초소형 가로(높이 320~360) — 한 화면에 다 들어오게 */
+  @media (max-height:400px){
+    #panel{width:min(600px,96vw);max-height:96vh;font-size:10.5px;line-height:1.34;padding:9px 12px 7px}
+    #panel h3{margin:0 0 4px;font-size:9.5px}
+    #panel h4{margin:6px 0 3px;font-size:9.5px}
+    #panel .kv{padding:1px 0}
+    #panel .act{margin-top:6px;bottom:-7px;padding:6px 0 2px}
+    #panel button{padding:6px 5px;font-size:10.5px}
+  }
   #toast{position:fixed;z-index:23;left:50%;bottom:12%;transform:translateX(-50%);
     background:rgba(232,228,218,.92);color:#0a0b10;font-size:12px;font-weight:700;
     padding:8px 14px;border-radius:20px;opacity:0;transition:opacity .18s;pointer-events:none}
@@ -78,16 +101,15 @@
   <div class="rope"></div>
   <div class="phone" aria-hidden="true"><i></i></div>
   <div class="t">화면을 가로로 돌려주세요</div>
-  <div class="s">무궁화 반전은 가로 화면에서 플레이합니다</div>
+  <div class="s">동네생활: 무궁화는 가로 화면에서 플레이합니다</div>
   <div class="hint">돌리면 바로 이어서 할 수 있어요</div>
-  <div class="rope"></div>
 </div>
 <script>
 'use strict';
 (function () {
 /* =========================================================================
-   무궁화 반전 — Stage 2 도형 프로토타입 (버리는 빌드)
-   검증 질문: "억울하게 죽는 순간이 웃기고, 0.2초 뒤에 다시 누르고 싶어지는가?"
+   동네생활: 무궁화 — Stage 2 도형 프로토타입 (버리는 빌드)
+   검증 질문: "당하는 순간이 어이없고, 사망 멘트를 읽은 뒤 바로 다시 누르고 싶어지는가?"
    순수 Canvas 2D + Web Audio. 외부 이미지·CDN·라이브러리 0. file:// 로도 동작.
    판정 수치는 GDD v0.2 §5-5 그대로: 260px/s, 정지 램프 0.06s, 유예 0.08s, 리셋 0.2s
    ========================================================================= */
@@ -110,6 +132,8 @@ var BASE_ROPE = 2900;        // 금줄 시작 거리
 var ROPE_RETREAT = 240;      // 턴마다 후퇴 (최대 2회)
 var DOLL_GAP = 170;         // 술래는 금줄 앞 170px — 금줄이 후퇴하면 함께 끌려간다
 var PHRASE = '무궁화 꽃이 피었습니다';
+/* 결승선에서 술래가 다시 돌아설 때 자막에 찍히는 한 줄 — 노래가 아니라 시스템의 말투로 */
+var ONEMORE_LINE = '아직 끝나지 않았습니다';
 var CHAR_DT = 0.19;          // 타자기 자막 1자 간격
 /* 오르골 멜로디 — 10음절에 음정을 입힌다(A 단조, 서늘한 하행). 무-궁-화-꽃-이-피-었-습-니-다 */
 var MELODY = [440.00, 493.88, 523.25, 440.00, 392.00, 349.23, 329.63, 349.23, 392.00, 329.63];
@@ -128,7 +152,7 @@ var DEATH = {
   real: '노래가 끊겼는데 움직였습니다',
   afterFake: '고개 돌리는 척만 했는데 움직이셨네요',
   peek: '훔쳐보는 중이었습니다',
-  oneMore: '결승선에서 한 번 더'
+  oneMore: '금줄 앞에서 멈추지 않았습니다'
 };
 
 var FONT = '-apple-system,BlinkMacSystemFont,"Malgun Gothic","Apple SD Gothic Neo","Noto Sans KR","Helvetica Neue",Arial,sans-serif';
@@ -275,10 +299,10 @@ var Snd = {
       // 빗소리 (루프)
       var rs = c.createBufferSource(); rs.buffer = buf; rs.loop = true;
       var rf = c.createBiquadFilter(); rf.type = 'lowpass'; rf.frequency.value = 1200;
-      var rg = c.createGain(); rg.gain.value = 0.045;
+      var rg = c.createGain(); rg.gain.value = 0.030;
       rs.connect(rf); rf.connect(rg); rg.connect(m); rs.start(0);
       // 저음 드론 41Hz + 61.3Hz, 0.12Hz 숨쉬기 변조
-      var dg = c.createGain(); dg.gain.value = 0.07; dg.connect(m);
+      var dg = c.createGain(); dg.gain.value = 0.048; dg.connect(m);
       var o1 = c.createOscillator(); o1.type = 'sine'; o1.frequency.value = 41;
       var o2 = c.createOscillator(); o2.type = 'sine'; o2.frequency.value = 61.3;
       var g1 = c.createGain(); g1.gain.value = 0.55;
@@ -814,7 +838,8 @@ function spawnPetals() {
 }
 function updateRain(dt) {
   if (!S.rain.length) {
-    for (var i = 0; i < 70; i++) {
+    var n = Math.max(50, Math.min(150, Math.round(70 * (W * H) / (844 * 390))));
+    for (var i = 0; i < n; i++) {
       S.rain.push({ x: Math.random(), y: Math.random(), l: 0.5 + Math.random() * 1.2, v: 0.9 + Math.random() * 0.7 });
     }
   }
@@ -828,13 +853,19 @@ function updateRain(dt) {
 }
 
 // ---------------------------------------------------------------- 그리기 도우미
-function tx(str, x, y, size, color, align, weight, ls) {
+function tx(str, x, y, size, color, align, weight, ls, shadow) {
   ctx.font = (weight || 600) + ' ' + size + 'px ' + FONT;
   ctx.fillStyle = color;
   ctx.textAlign = align || 'center';
   ctx.textBaseline = 'middle';
   try { ctx.letterSpacing = (ls || 0) + 'px'; } catch (e) {}
+  if (shadow) {
+    ctx.shadowColor = 'rgba(3,4,6,0.88)';
+    ctx.shadowBlur = size * 0.8;
+    ctx.shadowOffsetY = size * 0.05;
+  }
   ctx.fillText(str, x, y);
+  if (shadow) { ctx.shadowColor = 'rgba(0,0,0,0)'; ctx.shadowBlur = 0; ctx.shadowOffsetY = 0; }
   try { ctx.letterSpacing = '0px'; } catch (e) {}
 }
 function roundRect(x, y, w, h, r) {
@@ -851,7 +882,12 @@ function roundRect(x, y, w, h, r) {
   ctx.quadraticCurveTo(x, y, x + rr, y);
   ctx.closePath();
 }
-function U() { return Math.min(W / 390, 1.35); }
+function U() {
+  // 가로 모바일 기준 1.35 · 화면이 높을수록(데스크톱) UI도 같이 키운다
+  var base = Math.min(W / 390, 1.35);
+  var tall = Math.max(0.9, Math.min(1.3, H / 390));
+  return base * tall;
+}
 
 // ---------------------------------------------------------------- 렌더
 function render() {
@@ -886,7 +922,7 @@ function render() {
   if (S.phase === 'READY') { drawReady(); }
   else {
     drawHUD();
-    drawSubtitle();
+    if (S.phase === 'PLAY') drawSubtitle();   // 사망·클리어 화면은 그 문구만 남기고 자막을 내린다
     if (S.phase === 'CAUGHT') drawDeath();
     if (S.phase === 'CLEAR') drawClear();
   }
@@ -1454,10 +1490,15 @@ function drawVignette() {
 }
 
 // ---------------------------------------------------------------- HUD
+var ORDINAL = ['첫', '두', '세', '네', '다섯', '여섯'];
+function songLabel() {
+  var n = Math.max(0, Math.min(S.cycle, ORDINAL.length - 1));
+  return ORDINAL[n] + ' 번째 노래';
+}
 function drawHUD() {
   var u = U();
-  tx('무궁화 반전 · PROTOTYPE', 16 * u, 20 * u, 10 * u, 'rgba(232,228,218,0.38)', 'left', 700, 1.5);
-  tx('R1 · 첫 번째 노래', 16 * u, 40 * u, 15 * u, 'rgba(232,228,218,0.82)', 'left', 700, 0);
+  tx('동네생활: 무궁화', 16 * u, 20 * u, 10 * u, 'rgba(232,228,218,0.38)', 'left', 700, 1.5);
+  tx(songLabel(), 16 * u, 40 * u, 15 * u, 'rgba(232,228,218,0.82)', 'left', 700, 0);
 
   // 금줄까지
   var barW = 74 * u, barX = W - 16 * u - barW, barY = 74 * u;
@@ -1470,11 +1511,12 @@ function drawHUD() {
   tx(Math.round(p * 100) + '%', barX, barY - 11 * u, 9.5 * u, 'rgba(232,228,218,0.42)', 'left', 600, 0);
   if (S.ropeMsgUntil != null && S.now < S.ropeMsgUntil) {
     var a = Math.min(1, (S.ropeMsgUntil - S.now) / 0.4);
-    tx('금줄이 도망갔습니다', barX + barW, barY + 16 * u, 10.5 * u,
-       'rgba(226,72,59,' + (0.85 * a).toFixed(2) + ')', 'right', 700, 0.5);
+    tx('금줄이 뒤로 물러났습니다', barX + barW, barY + 16 * u, 10.5 * u,
+       'rgba(226,72,59,' + (0.72 * a).toFixed(2) + ')', 'right', 700, 0.5, true);
   }
 
-  // 하단 계측
+  // 계측값은 테스트 패널에만 둔다 — 플레이 화면은 서늘한 톤 그대로(필요하면 ?qa=1)
+  if (!QA) return;
   var avg = avgRestart();
   tx('시도 ' + stats.attempts + ' · 죽음 ' + totalDeaths() +
      ' · 재시작 ' + (avg == null ? '-' : (avg / 1000).toFixed(1) + '초') +
@@ -1488,7 +1530,7 @@ function drawSubtitle() {
   var u = U(), str = '';
   if (tr.state === 'SING') str = typedPhrase();
   else if (tr.state === 'PEEK' || tr.state === 'PEEK_WARN' || tr.state === 'FAKE') str = tr.freezeText || '';
-  else if (tr.state === 'ONEMORE') str = '한 번 더'.slice(0, Math.min(4, Math.floor(tr.stateT / 0.07) + 1));
+  else if (tr.state === 'ONEMORE') str = ONEMORE_LINE.slice(0, Math.min(ONEMORE_LINE.length, Math.floor(tr.stateT / 0.055) + 1));
   if (!str) return;
 
   var y = groundY + (H - groundY) * 0.34;
@@ -1519,7 +1561,7 @@ function drawDeath() {
   ctx.font = '800 ' + size + 'px ' + FONT;
   var tw = ctx.measureText(S.deathReason).width;
   if (tw > W * 0.88) size *= (W * 0.88) / tw;
-  var y = H * 0.40;
+  var y = H * (H < 360 ? 0.44 : 0.40);
   var bh = size * 1.9;
   ctx.fillStyle = 'rgba(8,9,13,0.78)';
   roundRect(W / 2 - (tw + 28 * u) / 2, y - bh / 2, tw + 28 * u, bh, 10 * u);
@@ -1529,11 +1571,11 @@ function drawDeath() {
   ctx.stroke();
   tx(S.deathReason, W / 2, y, size, 'rgba(248,244,234,0.99)', 'center', 800, 0.2);
   if (S.deathNearRope) {
-    tx('억울 +1', W / 2, y + bh * 0.5 + 20 * u, 14 * u, 'rgba(255,92,74,0.98)', 'center', 800, 2.5);
+    tx('금줄이 눈앞이었습니다', W / 2, y + bh * 0.5 + 20 * u, 12.5 * u, 'rgba(232,228,218,0.62)', 'center', 600, 1.2);
   }
   // 안내 — 잠금 중엔 은은하게, 풀리면 살짝 밝아진다
   var hint = locked ? 0.34 : 0.62 + 0.22 * Math.sin(S.now * 4.2);
-  tx('다시 누르면 재시작', W / 2, y + bh * 0.5 + (S.deathNearRope ? 48 : 26) * u,
+  tx('다시 누르면 재시작', W / 2, y + bh * 0.5 + (S.deathNearRope ? 46 : 26) * u,
      12.5 * u, 'rgba(232,228,218,' + hint.toFixed(2) + ')', 'center', 600, 1.2);
 }
 
@@ -1543,39 +1585,51 @@ function drawClear() {
   if (t < 0.05) return;
   ctx.fillStyle = 'rgba(5,6,10,' + Math.min(0.62, t * 0.9).toFixed(3) + ')';
   ctx.fillRect(0, 0, W, H);
-  tx('금줄을 넘었다', W / 2, H * 0.34, Math.min(28 * u, W / 12), 'rgba(243,239,228,0.96)', 'center', 800, 2);
+  var y = H * 0.33;
+  tx('금줄을 넘었습니다', W / 2, y, Math.min(28 * u, W / 12), 'rgba(243,239,228,0.96)', 'center', 800, 2, true);
   tx('클리어 ' + fmtTime(S.clearMs) + ' · 죽음 ' + totalDeaths() + ' · 시도 ' + stats.attempts,
-     W / 2, H * 0.34 + 36 * u, 12.5 * u, 'rgba(232,228,218,0.62)', 'center', 600, 0.6);
-  tx('"잘 도망치셨네요 ㅎㅎ 담에 또 봐요"', W / 2, H * 0.46, 12 * u, 'rgba(232,228,218,0.42)', 'center', 500, 0);
+     W / 2, y + 34 * u, 12.5 * u, 'rgba(232,228,218,0.62)', 'center', 600, 0.6);
+  tx('"잘 도망치셨네요. 담에 또 봐요"', W / 2, y + 62 * u, 12 * u, 'rgba(232,228,218,0.46)', 'center', 500, 0);
   if (t > 1.2) {
     var pulse = 0.5 + 0.5 * Math.sin(S.now * 3);
-    tx('다시 하려면 길게 누르세요', W / 2, H * 0.62, 12.5 * u,
-       'rgba(232,228,218,' + (0.35 + 0.3 * pulse).toFixed(2) + ')', 'center', 600, 1);
+    tx('다시 하려면 길게 누르세요', W / 2, Math.max(y + 132 * u, H * 0.68), 12.5 * u,
+       'rgba(232,228,218,' + (0.35 + 0.3 * pulse).toFixed(2) + ')', 'center', 600, 1, true);
   }
 }
 
 function drawReady() {
   var u = Math.min(U(), H / 430);   // 높이도 반영: 가로(짧은 높이)에서 줄이 겹치지 않게
   var short = H < 470;
+  var tiny = H < 360;               // 568x320 같은 초소형 가로
   ctx.fillStyle = 'rgba(5,6,10,0.52)';
   ctx.fillRect(0, 0, W, H);
-  tx('02:11 · 동네생활', 18 * u, H * 0.145, 10.5 * u, 'rgba(232,228,218,0.42)', 'left', 600, 1);
-  tx('폐교에서 무궁화 꽃이 피었습니다 · 1명 구함 · 간식 드림', 18 * u, H * 0.145 + 22 * u, 10 * u, 'rgba(232,228,218,0.55)', 'left', 500, 0);
-  bubble('도착했는데 운동장에 아무도 없는데요?', W - 16 * u, H * (short ? 0.24 : 0.21), true);
-  bubble('이미 뒤에 서 있음', 16 * u, H * (short ? 0.24 : 0.21) + 46 * u, false);
+  var headY = H * (tiny ? 0.125 : 0.145);
+  tx('02:11 · 동네생활', 18 * u, headY, 10.5 * u, 'rgba(232,228,218,0.42)', 'left', 600, 1);
+  tx('폐교에서 무궁화 꽃이 피었습니다 · 1명 구함 · 간식 드림', 18 * u, headY + 22 * u, 10 * u, 'rgba(232,228,218,0.55)', 'left', 500, 0, true);
+  var bubY = H * (tiny ? 0.20 : short ? 0.24 : 0.21);
+  bubble('도착했는데 운동장에 아무도 없는데요?', W - 16 * u, bubY, true);
+  bubble('이미 뒤에 서 있음', 16 * u, bubY + (tiny ? 40 : 46) * u, false);
 
-  var titleY = H * (short ? 0.43 : 0.455);
-  tx('무궁화 반전', W / 2, titleY, Math.min(33 * u, W / 9), 'rgba(243,239,228,0.97)', 'center', 800, 3);
-  tx('폐교 운동장 · 무궁화 꽃이 피었습니다', W / 2, titleY + 32 * u, 11.5 * u, 'rgba(232,228,218,0.45)', 'center', 500, 0.5);
+  var titleY = H * (tiny ? 0.47 : short ? 0.43 : 0.455);
+  var title = '동네생활: 무궁화';
+  var tSize = Math.min(33 * u, W / 9);
+  var tLs = 3;
+  ctx.font = '800 ' + tSize + 'px ' + FONT;
+  try { ctx.letterSpacing = tLs + 'px'; } catch (e) {}
+  var tW = ctx.measureText(title).width;
+  try { ctx.letterSpacing = '0px'; } catch (e) {}
+  if (tW > W * 0.86) tSize *= (W * 0.86) / tW;   // 좁은 가로 화면에서도 한 줄 유지
+  tx(title, W / 2, titleY, tSize, 'rgba(243,239,228,0.97)', 'center', 800, tLs, true);
+  tx('폐교 운동장 · 무궁화 꽃이 피었습니다', W / 2, titleY + 32 * u, 11.5 * u, 'rgba(232,228,218,0.62)', 'center', 500, 0.5, true);
 
-  var hintY = H * (short ? 0.635 : 0.585);
-  tx('길게 눌러 달린다 · 떼면 멈춘다', W / 2, hintY, 15 * u, 'rgba(232,228,218,0.92)', 'center', 700, 0.5);
-  tx('노래가 끊기면 멈춘다', W / 2, hintY + 26 * u, 12 * u, 'rgba(226,72,59,0.85)', 'center', 700, 1);
+  var hintY = H * (tiny ? 0.70 : short ? 0.635 : 0.585);
+  tx('길게 눌러 달린다 · 떼면 멈춘다', W / 2, hintY, 15 * u, 'rgba(232,228,218,0.92)', 'center', 700, 0.5, true);
+  tx('노래가 끊기면 멈춘다', W / 2, hintY + 26 * u, 12 * u, 'rgba(226,72,59,0.9)', 'center', 700, 1, true);
   var pulse = 0.5 + 0.5 * Math.sin(S.now * 3);
-  tx('화면을 길게 누르면 시작', W / 2, H * (short ? 0.845 : 0.80), 13 * u,
-     'rgba(232,228,218,' + (0.32 + 0.32 * pulse).toFixed(2) + ')', 'center', 600, 1.2);
-  tx('도형 프로토타입 · 3분만 해보고 어디서 빡쳤는지 알려 주세요', W / 2, H - 24 * u,
-     9.5 * u, 'rgba(232,228,218,0.26)', 'center', 500, 0);
+  tx('화면을 길게 누르면 시작', W / 2, H * (tiny ? 0.885 : short ? 0.845 : 0.80), 13 * u,
+     'rgba(232,228,218,' + (0.32 + 0.32 * pulse).toFixed(2) + ')', 'center', 600, 1.2, true);
+  tx('도형 프로토타입 · 3분 테스트 빌드', W / 2, H - (tiny ? 13 : 20) * u,
+     9.5 * u, 'rgba(232,228,218,0.30)', 'center', 500, 0);
 
   if (QA) drawQA();
 }
@@ -1706,6 +1760,8 @@ window.__mt = {
       portrait: pausedByOrient, viewport: W + 'x' + H,
       slip: S.lastSlip == null ? null : S.lastSlip,
       deathLock: T.deathLock,
+      deathNearRope: S.deathNearRope,
+      song: songLabel(),
       deadFor: S.phase === 'CAUGHT' ? +(S.now - S.deathAt).toFixed(3) : null,
       canRestart: S.phase === 'CAUGHT' && (S.now - S.deathAt) >= T.deathLock,
       dollSignal: sig.level, dollState: sig.state, dollOff: dollOffscreen(),
@@ -1729,6 +1785,21 @@ window.__mt = {
     var sum = 0;
     for (var i = 0; i < Snd._ab.length; i++) sum += Snd._ab[i] * Snd._ab[i];
     return +Math.sqrt(sum / Snd._ab.length).toFixed(5);
+  },
+  /* QA: 마스터(빗소리·드론·멜로디 전부) RMS — 멜로디가 배경음에 묻히지 않는지 비율로 잰다 */
+  masterRms: function () {
+    if (!Snd.ctx || !Snd.master) return null;
+    if (!Snd._man) {
+      var an = Snd.ctx.createAnalyser();
+      an.fftSize = 1024;
+      Snd.master.connect(an);
+      Snd._man = an;
+      Snd._mab = new Float32Array(an.fftSize);
+    }
+    Snd._man.getFloatTimeDomainData(Snd._mab);
+    var sum = 0;
+    for (var i = 0; i < Snd._mab.length; i++) sum += Snd._mab[i] * Snd._mab[i];
+    return +Math.sqrt(sum / Snd._mab.length).toFixed(5);
   }
 };
 
