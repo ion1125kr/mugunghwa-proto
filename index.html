@@ -102,7 +102,7 @@ var T = {
   speedThreshold: 25,   // 발각 임계 px/s
   oneMoreThreshold: 60, // 결승선 '한 번 더' — 손 떼고 넘으면 통과(잽은 속도 허용)
   oneMoreGrace: 0.18,
-  resetDelay: 0.20,     // 죽음 → 재시작
+  deathLock: 0.75,      // 사망 멘트를 읽는 입력 잠금 — 이 뒤에는 '새 입력' 한 번에 즉시 재시작
   dollTurn: 0.22,
   oneMoreSec: 0.70
 };
@@ -111,6 +111,8 @@ var ROPE_RETREAT = 240;      // 턴마다 후퇴 (최대 2회)
 var DOLL_GAP = 170;         // 술래는 금줄 앞 170px — 금줄이 후퇴하면 함께 끌려간다
 var PHRASE = '무궁화 꽃이 피었습니다';
 var CHAR_DT = 0.19;          // 타자기 자막 1자 간격
+/* 오르골 멜로디 — 10음절에 음정을 입힌다(A 단조, 서늘한 하행). 무-궁-화-꽃-이-피-었-습-니-다 */
+var MELODY = [440.00, 493.88, 523.25, 440.00, 392.00, 349.23, 329.63, 349.23, 392.00, 329.63];
 
 /* 턴 사이클: song(노래) → turn(진짜 턴). peek=훔쳐보기, fake=페인트 턴, retreat=금줄 후퇴 */
 var CYCLES = [
@@ -198,7 +200,8 @@ var S = {
   turn: null, cyc: null, cycle: -1,
   ropeD: BASE_ROPE, ropeShift: 0, ropeVis: BASE_ROPE,
   afterFake: false, lastCharIdx: -2,
-  deathReason: '', deathNearRope: false, deathAt: -99, deathMsgUntil: -99, pendingRestartFrom: null,
+  deathReason: '', deathNearRope: false, deathAt: -99, pendingRestartFrom: null,
+  melPos: 0, melNext: 0,
   clearAt: -99, clearMs: 0,
   flash: 0, shake: 0, freeze: 0, ropeFlash: 0,
   dollAng: 0, dollHead: 0, dollTarget: 0, dollHeadTarget: 0,
@@ -252,6 +255,7 @@ function fmtTime(ms) {
 // ---------------------------------------------------------------- 사운드 (Web Audio 절차 생성)
 var Snd = {
   ctx: null, master: null, noise: null, muted: false, ok: false,
+  melDry: null, melWet: null, melCut: false, noteCount: 0, cutCount: 0, lastIdx: -1,
   init: function () {
     if (this.ctx) return;
     var AC = window.AudioContext || window.webkitAudioContext;
@@ -284,6 +288,19 @@ var Snd = {
       var lfo = c.createOscillator(); lfo.type = 'sine'; lfo.frequency.value = 0.12;
       var lg = c.createGain(); lg.gain.value = 0.03;
       lfo.connect(lg); lg.connect(dg.gain); lfo.start(0);
+      // 오르골 멜로디 버스 — dry(노래, 뚝 끊기 제어) + wet(약한 리버브 잔향)
+      var md = c.createGain(); md.gain.value = 1; md.connect(m);
+      var mw = c.createGain(); mw.gain.value = 0.55;
+      var d1 = c.createDelay(0.7); d1.delayTime.value = 0.16;
+      var d2 = c.createDelay(0.7); d2.delayTime.value = 0.235;
+      var fb = c.createGain(); fb.gain.value = 0.34;
+      var lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2100;
+      mw.connect(d1); mw.connect(d2);
+      d1.connect(lp); d2.connect(lp);
+      lp.connect(fb); fb.connect(d1); fb.connect(d2);
+      var wg = c.createGain(); wg.gain.value = 0.5;
+      lp.connect(wg); wg.connect(m);
+      this.melDry = md; this.melWet = mw;
       this.ok = true;
     } catch (e) { this.ctx = null; this.ok = false; }
   },
@@ -300,8 +317,8 @@ var Snd = {
   _t: function () { return this.ctx ? this.ctx.currentTime : 0; },
   _ok: function () { return !!(this.ctx && this.noise) && !this.muted; },
 
-  /* 목탁/타자기 박자 */
-  moktak: function (v) {
+  /* 목탁 — 나무 타격(가짜 턴의 '탁', 예고 신호) */
+  wood: function (v) {
     if (!this._ok()) return;
     var c = this.ctx, t = this._t(), vol = (v == null ? 0.2 : v);
     var o = c.createOscillator(), g = c.createGain(), f = c.createBiquadFilter();
@@ -348,7 +365,64 @@ var Snd = {
   /* 페인트 턴의 '딱' — 노래가 멈춘 척 */
   knock: function () {
     if (!this._ok()) return;
-    this.moktak(0.34);
+    this.wood(0.34);
+  },
+  /* 오르골/실로폰 한 음 — 사인파 기초음 + 트라이앵글 2배음 + 약한 리버브 */
+  melodyNote: function (i, delay, gainMul, oct) {
+    if (!this._ok() || !this.melDry) return;
+    var c = this.ctx, t = this._t() + (delay || 0);
+    if (this.melCut) {
+      if (delay > 0.001) return;          // 끊긴 뒤에 남은 예약음은 버린다
+      this.melCut = false;                // 새 구절 시작 — dry 복구
+      this.melDry.gain.cancelScheduledValues(t);
+      this.melDry.gain.setValueAtTime(1, t);
+      this.melWet.gain.cancelScheduledValues(t);
+      this.melWet.gain.setValueAtTime(0.55, t);
+    }
+    var f = MELODY[i % MELODY.length] * (oct || 1);
+    var k = gainMul == null ? 1 : gainMul;
+    this.noteCount++;
+    this.lastIdx = i % MELODY.length;
+    var env = c.createGain();
+    env.gain.setValueAtTime(0.0001, t);
+    env.gain.exponentialRampToValueAtTime(0.20 * k, t + 0.008);
+    env.gain.exponentialRampToValueAtTime(0.052 * k, t + 0.17);
+    env.gain.exponentialRampToValueAtTime(0.0001, t + 0.55);
+    env.connect(this.melDry); env.connect(this.melWet);
+    var parts = [[1, 1, 'sine', -5], [2, 0.30, 'triangle', 7], [3, 0.085, 'sine', 3]];
+    for (var p = 0; p < parts.length; p++) {
+      var o = c.createOscillator(), og = c.createGain();
+      o.type = parts[p][2];
+      o.frequency.setValueAtTime(f * parts[p][0], t);
+      o.detune.setValueAtTime(parts[p][3], t);
+      og.gain.value = parts[p][1];
+      o.connect(og); og.connect(env);
+      o.start(t); o.stop(t + 0.6);
+    }
+  },
+  /* 노래가 뚝 끊기는 순간 — dry를 즉시 죽이고 wet에 서늘한 잔향만 남긴다 */
+  cutMelody: function () {
+    if (!this._ok() || !this.melDry) return;
+    if (this.melCut) return;
+    this.melCut = true;
+    this.cutCount++;
+    var c = this.ctx, t = this._t();
+    this.melDry.gain.cancelScheduledValues(t);
+    this.melDry.gain.setValueAtTime(this.melDry.gain.value, t);
+    this.melDry.gain.linearRampToValueAtTime(0.0001, t + 0.014);
+    this.melWet.gain.cancelScheduledValues(t);
+    this.melWet.gain.setValueAtTime(this.melWet.gain.value, t);
+    this.melWet.gain.linearRampToValueAtTime(0.14, t + 0.5);
+    // 잔향 한 점 — wet에만 (높고 살짝 내려앉는 사인)
+    var o = c.createOscillator(), g = c.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(1318.5, t);
+    o.frequency.linearRampToValueAtTime(1244.5, t + 1.4);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.05, t + 0.06);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 1.7);
+    o.connect(g); g.connect(this.melWet);
+    o.start(t); o.stop(t + 1.8);
   },
   /* 발각 */
   caught: function () {
@@ -436,9 +510,17 @@ function onDown() {
   if (rawDown) return;
   rawDown = true;
   Snd.unlock();
+  if (S.phase === 'CAUGHT') {
+    // 사망 멘트를 읽는 잠금(deathLock) 동안은 입력을 무시한다.
+    // 잠금이 풀린 뒤의 '새 입력' 한 번이면 즉시 재시작(0.2초 리셋 감각 그대로).
+    if (S.now - S.deathAt >= T.deathLock) {
+      recordRestart();
+      beginAttempt(true);
+    }
+    return;
+  }
   if (S.pendingRestartFrom != null) recordRestart();
   if (S.phase === 'READY' || S.phase === 'CLEAR') { beginAttempt(true); return; }
-  if (S.phase === 'CAUGHT') { S.queuedPress = true; return; }
   S.pressed = true;
 }
 function onUp() {
@@ -496,6 +578,8 @@ function startCycle() {
     peekDur: 0, peekUsed: false, fakeUsed: false, freezeText: ''
   };
   S.lastCharIdx = -2;
+  S.melPos = 0;
+  S.melNext = 0;
 }
 function startReal() {
   S.turn.state = 'REAL';
@@ -527,7 +611,6 @@ function caught(reason) {
   S.phase = 'CAUGHT';
   S.deathReason = reason;
   S.deathAt = S.now;
-  S.deathMsgUntil = S.now + 2.0;
   S.pendingRestartFrom = S.now;
   S.deathNearRope = (S.ropeD - S.d) < 220;
   stats.deaths[reason] = (stats.deaths[reason] || 0) + 1;
@@ -538,10 +621,6 @@ function caught(reason) {
   spawnPetals();
   Snd.caught();
   save();
-}
-function respawn() {
-  var q = S.queuedPress && rawDown;
-  beginAttempt(q);
 }
 function clearRun() {
   S.phase = 'CLEAR';
@@ -564,6 +643,11 @@ function recordRestart() {
 // ---------------------------------------------------------------- 업데이트
 function update(dt) {
   S.now += dt;
+  // 사망: 멘트를 읽는 동안 화면을 세운다 — 이동·판정·술래·시간 진행 모두 멎고 꽃잎만 짧게 마저 떨어진다.
+  if (S.phase === 'CAUGHT') {
+    updateFx(dt);
+    return;
+  }
   updateRain(dt);
   updateFx(dt);
   updateDoll(dt);
@@ -572,10 +656,6 @@ function update(dt) {
 
   if (S.freeze > 0) { S.freeze -= dt; return; }
 
-  if (S.phase === 'CAUGHT') {
-    if (S.now - S.deathAt >= T.resetDelay) respawn();
-    return;
-  }
   if (S.phase === 'CLEAR') return;
 
   // --- PLAY
@@ -657,15 +737,41 @@ function typedPhrase() {
   return PHRASE.slice(0, Math.max(0, Math.min(PHRASE.length, i + 1)));
 }
 
+/* 노래(오르골) — 자막 한 글자에 한 음. 끊기는 순간 dry를 뚝 죽이고 잔향만 남긴다.
+   구절이 끝나도 곡은 한 옥타브 아래로 계속 흘러, 끊길 때 '노래가 끝났다'가 귀로 바로 온다. */
+function stopMelody() {
+  if (S.lastCharIdx !== -2) {
+    Snd.cutMelody();
+    S.lastCharIdx = -2;
+  }
+  S.melPos = 0;
+}
 function updateSingAudio() {
   var tr = S.turn, c = S.cyc;
-  if (!tr || !c || tr.state !== 'SING') { S.lastCharIdx = -2; return; }
+  if (!tr || !c || tr.state !== 'SING') { stopMelody(); return; }
   var rem = c.song - tr.singT, idx = -1;
   if (tr.singT >= 0 && rem > 0.55) idx = Math.min(PHRASE.length - 1, Math.floor(tr.singT / CHAR_DT));
   else if (tr.singT >= 0 && rem > 0.25) idx = PHRASE.length - 1;
+  if (idx < 0) { stopMelody(); return; }            // 끊김 — 음이 뚝 끊긴다
   if (idx !== S.lastCharIdx) {
-    if (idx >= 0) Snd.moktak(idx === 0 ? 0.30 : 0.15);
+    var from = S.lastCharIdx + 1;
+    if (S.lastCharIdx >= -1 && idx > from) {
+      // 자막이 서둘러 찍히는 구간 — 음도 따라 빨라진다
+      var n = idx - from;
+      for (var k = 0; k <= n; k++) Snd.melodyNote(from + k, k * 0.075, (from + k) === 0 ? 1.2 : 0.95);
+    } else {
+      Snd.melodyNote(idx, 0, idx === 0 ? 1.25 : 1);
+    }
     S.lastCharIdx = idx;
+    S.melPos = idx + 1;
+    S.melNext = S.now + CHAR_DT;
+  }
+  // 구절이 끝난 뒤에도 곡은 계속 — 낮은 되짚기(한 옥타브 아래), 끊길 때까지
+  if (S.melPos > 0 && rem > 0.35 && S.now >= S.melNext) {
+    Snd.melodyNote(S.melPos % PHRASE.length, 0, 0.55, 0.5);
+    S.melPos++;
+    S.melNext += CHAR_DT;
+    if (S.melNext < S.now) S.melNext = S.now + CHAR_DT;
   }
 }
 
@@ -775,6 +881,7 @@ function render() {
 
   drawFlashSfx();
   drawVignette();
+  if (S.phase === 'PLAY') drawDollAlertVignette();
 
   if (S.phase === 'READY') { drawReady(); }
   else {
@@ -1040,9 +1147,9 @@ function drawDoll() {
   var dx = (S.ropeVis - DOLL_GAP - camX) * s;
   if (dx < -220 * s || dx > W + 240 * s) return;
   var bh = 118 * s, bw = 46 * s, hd = 34 * s;
-  var headNeckW = Math.max(5 * s, 12 * s * sq);
   var ang = S.dollAng;
   var sq = Math.max(0.16, Math.abs(Math.cos(ang * Math.PI / 180)));
+  var headNeckW = Math.max(5 * s, 12 * s * sq);
   var facing = ang > 90;
   var sway = Math.sin(S.now * 0.7) * 0.008;
 
@@ -1139,23 +1246,133 @@ function drawDoll() {
   ctx.restore();
 }
 
-function drawDollIndicator() {
-  // 술래가 화면 밖일 때: 오른쪽 가장자리에 작은 머리 표시(회전·붉은 눈) — 텔레그래프를 놓치지 않게
-  var s = scale;
-  var dx = (S.ropeVis - DOLL_GAP - camX) * s;
-  if (dx < W - 4) return;
-  var u = U(), x = W - 13 * u, y = H * 0.42;
+/* 술래 신호 단계 — 화면 밖 술래의 상태를 3단계로 읽힌다 */
+function dollSignal() {
   var st = S.turn ? S.turn.state : 'SING';
-  var alert = (st === 'REAL' || st === 'ONEMORE' || st === 'PEEK' || st === 'PEEK_WARN');
+  if (st === 'REAL' || st === 'ONEMORE' || st === 'PEEK') return { level: 'danger', state: st };
+  if (st === 'PEEK_WARN' || st === 'FAKE') return { level: 'warn', state: st };
+  if (st === 'SING' && S.cyc && S.turn && S.turn.singT > 0) {
+    var left = S.cyc.song - S.turn.singT;
+    if (left <= 0.6) return { level: 'warn', state: 'SING_CUT' };   // 자막이 끊긴/끊기기 직전
+  }
+  return { level: 'safe', state: st };
+}
+function dollOffscreen() {
+  var dx = (S.ropeVis - DOLL_GAP - camX) * scale;
+  return dx >= W - 4;
+}
+
+function drawDollIndicator() {
+  // 술래가 화면 밖일 때: 오른쪽 끝에 큰 신호등 — 뒤돌아봄(회백) / 돌아보려 함(주황) / 정면 감시(붉은 두 눈 + !)
+  if (!dollOffscreen()) return;
+  var u = U(), now = S.now;
+  var sig = dollSignal(), lv = sig.level;
+  var r = (lv === 'danger' ? 26 : lv === 'warn' ? 23 : 19) * u;
+  var shakeX = 0, shakeY = 0;
+  if (lv === 'warn') { shakeX = Math.sin(now * 43) * 2.6 * u; shakeY = Math.cos(now * 35) * 1.5 * u; }
+  else if (lv === 'danger') { shakeX = Math.sin(now * 27) * 1.2 * u; }
+  var x = W - r - 10 * u + shakeX, y = H * 0.42 + shakeY;
+  var danger = lv === 'danger', warn = lv === 'warn';
+
   ctx.save();
-  ctx.globalAlpha = 0.6;
-  ctx.strokeStyle = alert ? 'rgba(226,72,59,0.9)' : 'rgba(232,228,218,0.35)';
-  ctx.lineWidth = 1.3 * u;
-  ctx.beginPath(); ctx.ellipse(x, y, 6.5 * u, 8.5 * u, 0, 0, Math.PI * 2); ctx.stroke();
-  ctx.fillStyle = alert ? 'rgba(226,72,59,0.95)' : 'rgba(232,228,218,0.18)';
-  ctx.beginPath(); ctx.arc(x - 2.4 * u, y - 1 * u, 1.15 * u, 0, Math.PI * 2); ctx.fill();
-  ctx.beginPath(); ctx.arc(x + 2.4 * u, y - 1 * u, 1.15 * u, 0, Math.PI * 2); ctx.fill();
-  tx('술래', x, y + 15 * u, 8 * u, alert ? 'rgba(226,72,59,0.75)' : 'rgba(232,228,218,0.26)', 'center', 600, 1);
+  // 오른쪽 끝 세로 레일(신호 기둥) — 화면 밖 술래의 위치를 계속 알려 준다
+  var railW = (danger ? 4.2 : warn ? 3.4 : 2.6) * u;
+  ctx.fillStyle = danger ? 'rgba(226,72,59,0.85)' : warn ? 'rgba(245,176,60,0.8)' : 'rgba(138,158,186,0.30)';
+  roundRect(W - railW - 1 * u, H * 0.22, railW, H * 0.40, railW / 2);
+  ctx.fill();
+
+  // 배경 글로우
+  if (danger || warn) {
+    var gh = ctx.createRadialGradient(x, y, 0, x, y, (danger ? 150 : 120) * u);
+    var col = danger ? '226,72,59' : '245,176,60';
+    gh.addColorStop(0, 'rgba(' + col + ',' + (danger ? 0.30 : 0.22) + ')');
+    gh.addColorStop(0.45, 'rgba(' + col + ',' + (danger ? 0.11 : 0.08) + ')');
+    gh.addColorStop(1, 'rgba(' + col + ',0)');
+    ctx.fillStyle = gh;
+    ctx.beginPath(); ctx.arc(x, y, (danger ? 150 : 120) * u, 0, Math.PI * 2); ctx.fill();
+  }
+
+  // 배지
+  ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fillStyle = danger ? 'rgba(48,8,6,0.72)' : warn ? 'rgba(44,31,10,0.66)' : 'rgba(12,16,22,0.62)';
+  ctx.fill();
+  ctx.lineWidth = (danger ? 2.8 : warn ? 2.2 : 1.6) * u;
+  ctx.strokeStyle = danger ? 'rgba(255,92,74,0.95)' : warn ? 'rgba(245,176,60,0.92)' : 'rgba(150,168,192,0.42)';
+  if (danger || warn) { ctx.shadowColor = danger ? '#E2483B' : '#F5B03C'; ctx.shadowBlur = (danger ? 22 : 16) * u; }
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+
+  if (danger) {
+    // 정면 감시 — 붉은 두 눈
+    var ey = y + 1 * u;
+    ctx.fillStyle = '#FF5B45';
+    ctx.shadowColor = '#E2483B'; ctx.shadowBlur = 18 * u;
+    ctx.beginPath(); ctx.ellipse(x - r * 0.33, ey, 4.6 * u, 3.4 * u, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(x + r * 0.33, ey, 4.6 * u, 3.4 * u, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.shadowBlur = 0;
+    // 큰 느낌표 — 배지 왼쪽(화면 안쪽)으로, HUD 금줄 바와 겹치지 않게
+    var pulse = 1 + 0.09 * Math.sin(now * 9);
+    ctx.save();
+    ctx.translate(x - r - 24 * u, y - 4 * u);
+    ctx.scale(pulse, pulse);
+    ctx.shadowColor = '#E2483B'; ctx.shadowBlur = 20 * u;
+    tx('!', 0, 0, 38 * u, 'rgba(255,97,82,0.98)', 'center', 800, 0);
+    ctx.restore();
+  } else if (warn) {
+    // 돌아보려 함 — 반쯤 돌린 머리 + 왼쪽으로 두 개의 촉(‹‹)
+    ctx.fillStyle = 'rgba(245,176,60,0.92)';
+    ctx.beginPath(); ctx.arc(x + 1.5 * u, y, r * 0.46, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(24,16,6,0.9)';
+    ctx.beginPath(); ctx.ellipse(x - r * 0.10, y - 1 * u, 2.2 * u, 2.9 * u, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = 'rgba(245,176,60,0.85)';
+    ctx.lineWidth = 2.6 * u; ctx.lineCap = 'round';
+    for (var q = 0; q < 2; q++) {
+      var ox = x - r - (6 + q * 8) * u;
+      ctx.beginPath();
+      ctx.moveTo(ox + 4 * u, y - 6 * u);
+      ctx.lineTo(ox - 2 * u, y);
+      ctx.lineTo(ox + 4 * u, y + 6 * u);
+      ctx.stroke();
+    }
+  } else {
+    // 뒤돌아봄(안전) — 작은 뒷머리 실루엣, 회백·청회색
+    ctx.fillStyle = 'rgba(150,168,192,0.55)';
+    ctx.beginPath(); ctx.arc(x, y - 2 * u, r * 0.44, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(150,168,192,0.34)';
+    roundRect(x - r * 0.30, y + r * 0.24, r * 0.60, r * 0.30, r * 0.14); ctx.fill();
+    ctx.strokeStyle = 'rgba(20,26,34,0.65)'; ctx.lineWidth = 1.4 * u;
+    ctx.beginPath(); ctx.arc(x, y - 2 * u, r * 0.44, 0.15 * Math.PI, 0.85 * Math.PI); ctx.stroke();
+  }
+
+  // 라벨 — 오른쪽 끝에서 오른쪽 정렬(화면 밖으로 잘리지 않게)
+  var lbl = danger ? '정면 감시' : warn ? '돌아보려 함' : '뒤돌아봄';
+  tx(lbl, W - 14 * u, y + r + 13 * u, (danger ? 11.5 : warn ? 10.5 : 9.5) * u,
+     danger ? 'rgba(255,110,95,0.92)' : warn ? 'rgba(250,196,105,0.9)' : 'rgba(150,168,192,0.5)',
+     'right', 700, 0.4);
+  ctx.restore();
+}
+
+/* 화면 오른쪽 가장자리 경고 비네트 — 감시가 이어지는 내내 선명하게 유지 */
+function drawDollAlertVignette() {
+  if (!dollOffscreen()) return;
+  var lv = dollSignal().level;
+  if (lv === 'safe') return;
+  var danger = lv === 'danger';
+  var pulse = 0.84 + 0.16 * Math.sin(S.now * (danger ? 8 : 4.4));
+  var col = danger ? '226,72,59' : '245,176,60';
+  var gw = W * (danger ? 0.40 : 0.30);
+  var g = ctx.createLinearGradient(W - gw, 0, W, 0);
+  g.addColorStop(0, 'rgba(' + col + ',0)');
+  g.addColorStop(0.5, 'rgba(' + col + ',' + ((danger ? 0.34 : 0.20) * 0.42 * pulse).toFixed(3) + ')');
+  g.addColorStop(1, 'rgba(' + col + ',' + ((danger ? 0.34 : 0.20) * pulse).toFixed(3) + ')');
+  ctx.fillStyle = g;
+  ctx.fillRect(W - gw, 0, gw, H);
+  ctx.save();
+  var lw = (danger ? 3 : 2) * U();
+  ctx.strokeStyle = 'rgba(' + col + ',' + ((danger ? 0.9 : 0.5) * pulse).toFixed(3) + ')';
+  ctx.lineWidth = lw;
+  ctx.shadowColor = 'rgb(' + col + ')'; ctx.shadowBlur = (danger ? 24 : 14) * U();
+  ctx.beginPath(); ctx.moveTo(W - lw / 2, 0); ctx.lineTo(W - lw / 2, H); ctx.stroke();
   ctx.restore();
 }
 
@@ -1292,16 +1509,34 @@ function drawSubtitle() {
 }
 
 function drawDeath() {
-  if (S.now >= S.deathMsgUntil) return;
-  var u = U();
-  var a = Math.min(1, (S.deathMsgUntil - S.now) / 0.45);
-  var size = Math.min(23 * u, W / 15);
-  tx(S.deathReason, W / 2, H * 0.40, size, 'rgba(243,239,228,' + (0.96 * a).toFixed(3) + ')', 'center', 800, 0.4);
+  // 사망 멘트를 읽는 화면 — 최소 deathLock(0.75초) 입력 잠금, 그 뒤 새 입력 한 번에 즉시 재시작
+  var u = U(), held = S.now - S.deathAt;
+  var locked = held < T.deathLock;
+  // 화면을 살짝 죽인다(배경·HUD 위로)
+  ctx.fillStyle = 'rgba(4,5,8,' + Math.min(0.62, held * 3.4).toFixed(3) + ')';
+  ctx.fillRect(0, 0, W, H);
+
+  // 사망 이유 — 크고 선명하게 1줄 (길면 폭에 맞춰 줄인다)
+  var size = Math.min(28 * u, W / 14);
+  ctx.font = '800 ' + size + 'px ' + FONT;
+  var tw = ctx.measureText(S.deathReason).width;
+  if (tw > W * 0.88) size *= (W * 0.88) / tw;
+  var y = H * 0.40;
+  var bh = size * 1.9;
+  ctx.fillStyle = 'rgba(8,9,13,0.78)';
+  roundRect(W / 2 - (tw + 28 * u) / 2, y - bh / 2, tw + 28 * u, bh, 10 * u);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(226,72,59,0.55)';
+  ctx.lineWidth = 1.6 * u;
+  ctx.stroke();
+  tx(S.deathReason, W / 2, y, size, 'rgba(248,244,234,0.99)', 'center', 800, 0.2);
   if (S.deathNearRope) {
-    tx('억울 +1', W / 2, H * 0.40 + 32 * u, 13 * u, 'rgba(226,72,59,' + (0.95 * a).toFixed(3) + ')', 'center', 800, 2.5);
+    tx('억울 +1', W / 2, y + bh * 0.5 + 20 * u, 14 * u, 'rgba(255,92,74,0.98)', 'center', 800, 2.5);
   }
-  tx('다시 누르세요', W / 2, H * 0.40 + (S.deathNearRope ? 60 * u : 34 * u), 11.5 * u,
-     'rgba(232,228,218,' + (0.42 * a).toFixed(3) + ')', 'center', 600, 1);
+  // 안내 — 잠금 중엔 은은하게, 풀리면 살짝 밝아진다
+  var hint = locked ? 0.34 : 0.62 + 0.22 * Math.sin(S.now * 4.2);
+  tx('다시 누르면 재시작', W / 2, y + bh * 0.5 + (S.deathNearRope ? 48 : 26) * u,
+     12.5 * u, 'rgba(232,228,218,' + hint.toFixed(2) + ')', 'center', 600, 1.2);
 }
 
 function drawClear() {
@@ -1462,6 +1697,7 @@ window.addEventListener('unhandledrejection', function circ(e) { errCount++; });
 
 window.__mt = {
   get s() {
+    var sig = dollSignal();
     return {
       phase: S.phase, turn: S.turn ? S.turn.state : '-', d: +S.d.toFixed(1), v: +S.v.toFixed(1),
       cycle: S.cycle, attempts: stats.attempts, deaths: stats.deaths, totalDeaths: totalDeaths(),
@@ -1470,11 +1706,32 @@ window.__mt = {
       singLeft: (S.turn && S.turn.state === 'SING' && S.cyc) ? +(S.cyc.song - S.turn.singT).toFixed(3) : null,
       audio: Snd.ctx ? Snd.ctx.state : 'none', muted: Snd.muted, err: errCount,
       portrait: pausedByOrient, viewport: W + 'x' + H,
-      slip: S.lastSlip == null ? null : S.lastSlip
+      slip: S.lastSlip == null ? null : S.lastSlip,
+      deathLock: T.deathLock,
+      deadFor: S.phase === 'CAUGHT' ? +(S.now - S.deathAt).toFixed(3) : null,
+      canRestart: S.phase === 'CAUGHT' && (S.now - S.deathAt) >= T.deathLock,
+      dollSignal: sig.level, dollState: sig.state, dollOff: dollOffscreen(),
+      melody: { notes: Snd.noteCount, cuts: Snd.cutCount, last: Snd.lastIdx,
+                dry: Snd.melDry ? +Snd.melDry.gain.value.toFixed(4) : null }
     };
   },
   stats: function () { return stats; },
-  drawCount: function () { return frames.length; }
+  drawCount: function () { return frames.length; },
+  /* QA: 오르골 dry 버스의 실시간 RMS — 멜로디가 울리는지 / 끊겼는지 귀로 대신 재는 값 */
+  melodyRms: function () {
+    if (!Snd.ctx || !Snd.melDry) return null;
+    if (!Snd._an) {
+      var an = Snd.ctx.createAnalyser();
+      an.fftSize = 1024;
+      Snd.melDry.connect(an);
+      Snd._an = an;
+      Snd._ab = new Float32Array(an.fftSize);
+    }
+    Snd._an.getFloatTimeDomainData(Snd._ab);
+    var sum = 0;
+    for (var i = 0; i < Snd._ab.length; i++) sum += Snd._ab[i] * Snd._ab[i];
+    return +Math.sqrt(sum / Snd._ab.length).toFixed(5);
+  }
 };
 
 // ---------------------------------------------------------------- 시작
