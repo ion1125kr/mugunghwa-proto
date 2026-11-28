@@ -1246,15 +1246,13 @@ function drawDoll() {
   ctx.restore();
 }
 
-/* 술래 신호 단계 — 화면 밖 술래의 상태를 3단계로 읽힌다 */
+/* 술래 신호 단계 — 화면 밖 술래의 상태를 3단계로 읽힌다
+   정규 턴(SING → REAL)은 예고 없이 간다: 자막이 끊기기 0.6초 전에도 safe(뒤돌아봄)를 그대로 유지하고,
+   REAL이 되는 그 순간 danger(정면 감시)로 바로 넘어간다. warn(돌아보려 함)은 기습 반칙에만 쓴다. */
 function dollSignal() {
   var st = S.turn ? S.turn.state : 'SING';
   if (st === 'REAL' || st === 'ONEMORE' || st === 'PEEK') return { level: 'danger', state: st };
   if (st === 'PEEK_WARN' || st === 'FAKE') return { level: 'warn', state: st };
-  if (st === 'SING' && S.cyc && S.turn && S.turn.singT > 0) {
-    var left = S.cyc.song - S.turn.singT;
-    if (left <= 0.6) return { level: 'warn', state: 'SING_CUT' };   // 자막이 끊긴/끊기기 직전
-  }
   return { level: 'safe', state: st };
 }
 function dollOffscreen() {
