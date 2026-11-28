@@ -122,14 +122,13 @@ var T = {
   judgeGrace: 0.08,     // 진짜 턴 판정 유예
   peekGrace: 0.10,      // 훔쳐보기 판정 유예
   speedThreshold: 25,   // 발각 임계 px/s
-  oneMoreThreshold: 60, // 결승선 '한 번 더' — 손 떼고 넘으면 통과(잽은 속도 허용)
-  oneMoreGrace: 0.18,
   deathLock: 0.75,      // 사망 멘트를 읽는 입력 잠금 — 이 뒤에는 '새 입력' 한 번에 즉시 재시작
   dollTurn: 0.22,
-  oneMoreSec: 0.70
+  oneMoreHold: 0.75     // 금줄 반전: 강제 정지 + 판정 무적 연출 길이(입력은 '떼었다 누르기' 전까지 잠김)
 };
 var BASE_ROPE = 2900;        // 금줄 시작 거리
 var ROPE_RETREAT = 240;      // 턴마다 후퇴 (최대 2회)
+var ROPE_PUSH_BACK = 440;    // 결승선 반전: 금줄이 뒤로 밀려나는 거리(1회) — 화면 안에 남는 한계
 var DOLL_GAP = 170;         // 술래는 금줄 앞 170px — 금줄이 후퇴하면 함께 끌려간다
 var PHRASE = '무궁화 꽃이 피었습니다';
 /* 결승선에서 술래가 다시 돌아설 때 자막에 찍히는 한 줄 — 노래가 아니라 시스템의 말투로 */
@@ -151,8 +150,7 @@ var PEEK_WARN = 0.28;   // 훔쳐보기 예고(목각 삐걱 + 자막 정지) �
 var DEATH = {
   real: '노래가 끊겼는데 움직였습니다',
   afterFake: '고개 돌리는 척만 했는데 움직이셨네요',
-  peek: '훔쳐보는 중이었습니다',
-  oneMore: '금줄 앞에서 멈추지 않았습니다'
+  peek: '훔쳐보는 중이었습니다'
 };
 
 var FONT = '-apple-system,BlinkMacSystemFont,"Malgun Gothic","Apple SD Gothic Neo","Noto Sans KR","Helvetica Neue",Arial,sans-serif';
@@ -222,7 +220,8 @@ var S = {
   attempt: 0, t0: 0,
   d: 0, v: 0, pressed: false, queuedPress: false,
   turn: null, cyc: null, cycle: -1,
-  ropeD: BASE_ROPE, ropeShift: 0, ropeVis: BASE_ROPE,
+  ropeD: BASE_ROPE, ropeShift: 0, ropeVis: BASE_ROPE, ropePush: null,
+  oneMoreUsed: false, resumeHintUntil: -99,
   afterFake: false, lastCharIdx: -2,
   deathReason: '', deathNearRope: false, deathAt: -99, pendingRestartFrom: null,
   melPos: 0, melNext: 0,
@@ -545,6 +544,7 @@ function onDown() {
   }
   if (S.pendingRestartFrom != null) recordRestart();
   if (S.phase === 'READY' || S.phase === 'CLEAR') { beginAttempt(true); return; }
+  if (S.turn && S.turn.state === 'ONEMORE') { S.pressed = false; return; }  // 반전 연출 중 입력은 달리기로 이어지지 않는다
   S.pressed = true;
 }
 function onUp() {
@@ -586,7 +586,8 @@ function beginAttempt(runNow) {
   S.d = 0; S.v = 0;
   S.turn = null; S.cycle = -1; S.cyc = null;
   S.afterFake = false;
-  S.ropeD = BASE_ROPE; S.ropeShift = 0; S.ropeVis = BASE_ROPE;
+  S.ropeD = BASE_ROPE; S.ropeShift = 0; S.ropeVis = BASE_ROPE; S.ropePush = null;
+  S.oneMoreUsed = false; S.resumeHintUntil = -99;
   S.deathReason = ''; S.deathNearRope = false;
   S.queuedPress = false;
   S.pressed = !!runNow;
@@ -612,7 +613,7 @@ function startReal() {
   Snd.creak(1);
   if (S.cyc.retreat && S.ropeShift < 2) {
     S.ropeShift++;
-    S.ropeD = BASE_ROPE + S.ropeShift * ROPE_RETREAT;
+    S.ropeD = S.ropeD + ROPE_RETREAT;   // 누적(반전으로 밀려난 거리도 보존)
     S.ropeFlash = 1;
     S.ropeMsgUntil = S.now + 1.7;
     Snd.rope();
@@ -626,9 +627,33 @@ function endReal() {
   save();
 }
 function startOneMore() {
+  // 결승선 반전 — 금줄을 밟는 순간 세운다.
+  // 누르고 있던 입력을 강제로 떼고, 0.75초 동안 이동 정지 + 사망 판정 무적.
+  // 연출이 끝나도 손가락을 떼었다 다시 누르기 전에는 달리지 않는다.
   S.turn.state = 'ONEMORE';
   S.turn.stateT = 0;
+  S.oneMoreUsed = true;
+  S.pressed = false;
+  rawDown = false;
+  S.queuedPress = false;
+  S.v = 0;
+  S.releaseD = null;
+  // 금줄이 뒤로 쭉 밀려난다(술래도 금줄에 붙어 함께 끌려간다)
+  S.ropeD = S.ropeD + ROPE_PUSH_BACK;
+  S.ropePush = { from: S.ropeVis, to: S.ropeD, t: -0.10, dur: 0.62 };   // 0.1초 '멈칫' 뒤에 밀려난다
+  S.ropeFlash = 1;
+  S.shake = 1;
   Snd.slam();
+  Snd.rope();
+}
+function endOneMore() {
+  // 0.75초 연출 뒤 정상 진행으로 — 술래가 다시 돌아서서 노래를 새로 부른다.
+  S.afterFake = false;
+  S.turn.state = 'SING';
+  startCycle();
+  S.ropeMsgUntil = S.now + 1.7;
+  S.resumeHintUntil = S.now + 2.8;
+  save();
 }
 function caught(reason) {
   if (S.phase !== 'PLAY') return;
@@ -687,7 +712,9 @@ function update(dt) {
   updateTurn(dt);
   updateSingAudio();
   judge();
-  if (S.phase === 'PLAY' && S.turn.state !== 'ONEMORE' && S.d >= S.ropeD) startOneMore();
+  if (S.phase === 'PLAY' && S.turn.state !== 'ONEMORE' && S.d >= S.ropeD) {
+    if (S.oneMoreUsed) clearRun(); else startOneMore();   // 한 번은 뒤로 밀려나고, 그 다음에 닿으면 넘는다
+  }
 }
 
 function physics(dt) {
@@ -733,7 +760,7 @@ function updateTurn(dt) {
     if (tr.stateT >= tr.dur) endReal();
     else if (S.now - lastHeart > 0.55) { lastHeart = S.now; Snd.heart(); }
   } else if (tr.state === 'ONEMORE') {
-    if (tr.stateT >= T.oneMoreSec) clearRun();
+    if (tr.stateT >= T.oneMoreHold) endOneMore();
   }
 }
 
@@ -745,9 +772,8 @@ function judge() {
     }
   } else if (st === 'PEEK') {
     if (t > T.peekGrace && S.v > T.speedThreshold) caught(DEATH.peek);
-  } else if (st === 'ONEMORE') {
-    if (t > T.oneMoreGrace && S.v > T.oneMoreThreshold) caught(DEATH.oneMore);
   }
+  // ONEMORE는 판정하지 않는다 — 연출을 보여 주는 0.75초 무적 구간
 }
 
 function typedPhrase() {
@@ -818,7 +844,15 @@ function updateFx(dt) {
   if (S.flash > 0) S.flash = Math.max(0, S.flash - dt * 2.2);
   if (S.shake > 0) S.shake = Math.max(0, S.shake - dt * 3.6);
   if (S.ropeFlash > 0) S.ropeFlash = Math.max(0, S.ropeFlash - dt * 1.4);
-  S.ropeVis += (S.ropeD - S.ropeVis) * Math.min(1, dt * 7);  for (var i = S.petals.length - 1; i >= 0; i--) {
+  if (S.ropePush) {
+    var rp = S.ropePush;
+    rp.t += dt;
+    var rk = Math.max(0, Math.min(1, rp.t / rp.dur)), re = rk * rk * (3 - 2 * rk);   // smoothstep — 밀려나고 멈추는 게 보이게
+    S.ropeVis = rp.from + (rp.to - rp.from) * re;
+    if (rk >= 1) S.ropePush = null;
+  } else {
+    S.ropeVis += (S.ropeD - S.ropeVis) * Math.min(1, dt * 7);
+  }  for (var i = S.petals.length - 1; i >= 0; i--) {
     var p = S.petals[i];
     p.vy += 900 * dt;
     p.x += p.vx * dt; p.y += p.vy * dt; p.rot += p.vr * dt;
@@ -1165,8 +1199,11 @@ function drawRope() {
 
   // 가까우면 붉게 조인다
   var dist = S.ropeD - S.d;
-  if (dist < 300) {
-    var a = Math.max(0, 1 - dist / 300) * (0.35 + S.ropeFlash * 0.5);
+  if (dist < 300 || S.ropePush) {
+    var pushK = S.ropePush ? Math.max(0, Math.min(1, S.ropePush.t / S.ropePush.dur)) : 1;
+    var a = S.ropePush
+      ? 0.55 * (1 - pushK) + 0.25
+      : Math.max(0, 1 - dist / 300) * (0.35 + S.ropeFlash * 0.5);
     ctx.save();
     ctx.globalAlpha = a;
     ctx.strokeStyle = '#E2483B';
@@ -1174,6 +1211,34 @@ function drawRope() {
     ctx.shadowColor = '#E2483B';
     ctx.shadowBlur = 18 * s;
     ctx.beginPath(); ctx.moveTo(x0, y0); ctx.quadraticCurveTo(cx, cy, x1, y1); ctx.stroke();
+    ctx.restore();
+  }
+
+  // 결승선 반전 — 밀려나는 속도 잔상(뒤로 쫙, 왼쪽으로 꼬리가 끌린다)
+  if (S.ropePush) {
+    var pk = Math.max(0, Math.min(1, S.ropePush.t / S.ropePush.dur));
+    ctx.save();
+    ctx.globalAlpha = 0.30 * (1 - pk);
+    ctx.strokeStyle = '#E2483B';
+    ctx.lineCap = 'round';
+    for (var g = 0; g < 5; g++) {
+      var yy = y0 + g * ((y1 - y0) / 4);
+      var len = (34 + g * 16) * s * (0.5 + 0.5 * pk);
+      ctx.lineWidth = (2.4 - g * 0.3) * s;
+      ctx.beginPath();
+      ctx.moveTo(rx - 12 * s - len, yy);
+      ctx.lineTo(rx - 10 * s, yy);
+      ctx.stroke();
+    }
+    // 밀려난 자리에 남는 먼지
+    ctx.globalAlpha = 0.22 * (1 - pk);
+    ctx.fillStyle = '#9a8f7e';
+    for (var d2 = 0; d2 < 4; d2++) {
+      var dx2 = rx - (26 + d2 * 22) * s - pk * 40 * s;
+      ctx.beginPath();
+      ctx.ellipse(dx2, gy - (2 + d2) * s, (9 - d2) * s, 2.2 * s, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.restore();
   }
 }
@@ -1490,15 +1555,9 @@ function drawVignette() {
 }
 
 // ---------------------------------------------------------------- HUD
-var ORDINAL = ['첫', '두', '세', '네', '다섯', '여섯'];
-function songLabel() {
-  var n = Math.max(0, Math.min(S.cycle, ORDINAL.length - 1));
-  return ORDINAL[n] + ' 번째 노래';
-}
 function drawHUD() {
   var u = U();
   tx('동네생활: 무궁화', 16 * u, 20 * u, 10 * u, 'rgba(232,228,218,0.38)', 'left', 700, 1.5);
-  tx(songLabel(), 16 * u, 40 * u, 15 * u, 'rgba(232,228,218,0.82)', 'left', 700, 0);
 
   // 금줄까지
   var barW = 74 * u, barX = W - 16 * u - barW, barY = 74 * u;
@@ -1513,6 +1572,13 @@ function drawHUD() {
     var a = Math.min(1, (S.ropeMsgUntil - S.now) / 0.4);
     tx('금줄이 뒤로 물러났습니다', barX + barW, barY + 16 * u, 10.5 * u,
        'rgba(226,72,59,' + (0.72 * a).toFixed(2) + ')', 'right', 700, 0.5, true);
+  }
+
+  // 반전 연출 뒤 — 다시 눌러야 달린다(강제로 뗐기 때문에 헷갈리지 않게)
+  if (S.phase === 'PLAY' && S.turn && S.turn.state !== 'ONEMORE' && !S.pressed && S.now < S.resumeHintUntil) {
+    var ha = Math.min(1, (S.resumeHintUntil - S.now) / 0.5) * 0.55;
+    tx('다시 눌러야 달립니다', W / 2, groundY + (H - groundY) * 0.62, 11.5 * u,
+       'rgba(232,228,218,' + ha.toFixed(2) + ')', 'center', 600, 1);
   }
 
   // 계측값은 테스트 패널에만 둔다 — 플레이 화면은 서늘한 톤 그대로(필요하면 ?qa=1)
@@ -1530,17 +1596,27 @@ function drawSubtitle() {
   var u = U(), str = '';
   if (tr.state === 'SING') str = typedPhrase();
   else if (tr.state === 'PEEK' || tr.state === 'PEEK_WARN' || tr.state === 'FAKE') str = tr.freezeText || '';
-  else if (tr.state === 'ONEMORE') str = ONEMORE_LINE.slice(0, Math.min(ONEMORE_LINE.length, Math.floor(tr.stateT / 0.055) + 1));
+  else if (tr.state === 'ONEMORE') str = ONEMORE_LINE.slice(0, Math.min(ONEMORE_LINE.length, Math.floor(tr.stateT / 0.022) + 1));
   if (!str) return;
 
-  var y = groundY + (H - groundY) * 0.34;
-  var size = 19 * u;
+  var oneMore = tr.state === 'ONEMORE';
+  var y = groundY + (H - groundY) * (oneMore ? 0.30 : 0.34);
+  var size = (oneMore ? 21 : 19) * u;
   ctx.font = '700 ' + size + 'px ' + FONT;
   var tw = ctx.measureText(str).width;
-  var padX = 13 * u, bw = tw + padX * 2, bh = 34 * u;
-  ctx.fillStyle = 'rgba(4,5,8,0.55)';
+  var padX = 13 * u, bw = tw + padX * 2, bh = (oneMore ? 37 : 34) * u;
+  ctx.fillStyle = oneMore ? 'rgba(4,5,8,0.74)' : 'rgba(4,5,8,0.55)';
   roundRect(W / 2 - bw / 2, y - bh / 2, bw, bh, 6 * u); ctx.fill();
-  tx(str, W / 2, y, size, 'rgba(243,239,228,0.94)', 'center', 700, 1.2);
+  tx(str, W / 2, y, size, 'rgba(243,239,228,0.97)', 'center', 700, oneMore ? 1.8 : 1.2);
+  if (oneMore) {
+    // 반전 자막 — 붉은 밑줄이 숨 쉬듯 깜빡인다
+    ctx.strokeStyle = 'rgba(226,72,59,' + (0.42 + 0.26 * Math.sin(S.now * 8)).toFixed(2) + ')';
+    ctx.lineWidth = 1.5 * u;
+    ctx.beginPath();
+    ctx.moveTo(W / 2 - bw / 2 + 11 * u, y + bh / 2 - 4 * u);
+    ctx.lineTo(W / 2 + bw / 2 - 11 * u, y + bh / 2 - 4 * u);
+    ctx.stroke();
+  }
   // 캐럿
   if (tr.state === 'SING') {
     ctx.fillStyle = 'rgba(232,228,218,' + (0.35 + 0.3 * Math.sin(S.now * 9)).toFixed(2) + ')';
@@ -1755,13 +1831,17 @@ window.__mt = {
       cycle: S.cycle, attempts: stats.attempts, deaths: stats.deaths, totalDeaths: totalDeaths(),
       clears: stats.clearTimes.length, clearTimes: stats.clearTimes, restarts: stats.restarts,
       ropeD: S.ropeD, lastReason: S.deathReason,
+      ropeVis: +S.ropeVis.toFixed(1), pressed: S.pressed,
+      oneMoreHold: T.oneMoreHold,
+      oneMore: { used: S.oneMoreUsed,
+                 left: (S.turn && S.turn.state === 'ONEMORE') ? +(T.oneMoreHold - S.turn.stateT).toFixed(3) : null,
+                 push: S.ropePush ? +(S.ropePush.t / S.ropePush.dur).toFixed(3) : null },
       singLeft: (S.turn && S.turn.state === 'SING' && S.cyc) ? +(S.cyc.song - S.turn.singT).toFixed(3) : null,
       audio: Snd.ctx ? Snd.ctx.state : 'none', muted: Snd.muted, err: errCount,
       portrait: pausedByOrient, viewport: W + 'x' + H,
       slip: S.lastSlip == null ? null : S.lastSlip,
       deathLock: T.deathLock,
       deathNearRope: S.deathNearRope,
-      song: songLabel(),
       deadFor: S.phase === 'CAUGHT' ? +(S.now - S.deathAt).toFixed(3) : null,
       canRestart: S.phase === 'CAUGHT' && (S.now - S.deathAt) >= T.deathLock,
       dollSignal: sig.level, dollState: sig.state, dollOff: dollOffscreen(),
